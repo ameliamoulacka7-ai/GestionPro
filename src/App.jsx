@@ -173,6 +173,7 @@ function Dashboard({ entrepriseId, onSignOut }) {
   const [productsLoading, setProductsLoading] = useState(true);
   const [productsSaving, setProductsSaving] = useState(false);
   const [productsError, setProductsError] = useState('');
+  const [editingProduct, setEditingProduct] = useState(null);
 
   const [sales, setSales] = useState(() => load('sales', []));
   const [expenses, setExpenses] = useState(() => load('expenses', []));
@@ -256,6 +257,55 @@ function Dashboard({ entrepriseId, onSignOut }) {
       .includes(search.toLowerCase())
   );
 
+  function closeModal() {
+    setModal('');
+    setDraft({});
+    setEditingProduct(null);
+  }
+
+  function editProduct(p) {
+    setEditingProduct(p);
+    setDraft({
+      name: p.name,
+      ref: p.ref,
+      cat: p.cat,
+      qty: String(p.qty),
+      cost: String(p.cost),
+      price: String(p.price),
+      stockAlert: String(p.stockAlert ?? 5)
+    });
+    setProductsError('');
+    setModal('Modifier produit');
+  }
+
+  async function deleteProduct(p) {
+    const confirmed = window.confirm(
+      'Supprimer définitivement le produit « ' + p.name + ' » ?'
+    );
+
+    if (!confirmed || productsSaving) return;
+
+    setProductsSaving(true);
+    setProductsError('');
+
+    const { error } = await supabase
+      .from('produits')
+      .delete()
+      .eq('id', p.id)
+      .eq('entreprise_id', entrepriseId);
+
+    setProductsSaving(false);
+
+    if (error) {
+      setProductsError(error.message);
+      setNotice('Erreur lors de la suppression du produit.');
+      return;
+    }
+
+    setProducts(current => current.filter(item => item.id !== p.id));
+    setNotice('Produit supprimé de Supabase.');
+  }
+
   async function add() {
     const d = draft;
 
@@ -292,9 +342,49 @@ function Dashboard({ entrepriseId, onSignOut }) {
       }
 
       setProducts(current => [mapProduct(data), ...current]);
-      setModal('');
-      setDraft({});
+      closeModal();
       setNotice('Produit enregistré dans Supabase.');
+      return;
+    }
+
+    if (modal === 'Modifier produit') {
+      if (!editingProduct || !d.name?.trim() || productsSaving) return;
+
+      setProductsSaving(true);
+      setProductsError('');
+
+      const { data, error } = await supabase
+        .from('produits')
+        .update({
+          nom: d.name.trim(),
+          categorie: d.cat?.trim() || null,
+          reference: d.ref?.trim() || null,
+          prix_vente: Number(d.price) || 0,
+          cout_achat: Number(d.cost) || 0,
+          stock: Number(d.qty) || 0,
+          stock_alerte: Number(d.stockAlert) || 5
+        })
+        .eq('id', editingProduct.id)
+        .eq('entreprise_id', entrepriseId)
+        .select(
+          'id, entreprise_id, nom, categorie, reference, prix_vente, cout_achat, stock, stock_alerte, actif, created_at'
+        )
+        .single();
+
+      setProductsSaving(false);
+
+      if (error) {
+        setProductsError(error.message);
+        setNotice('Erreur lors de la modification du produit.');
+        return;
+      }
+
+      setProducts(current =>
+        current.map(p => p.id === data.id ? mapProduct(data) : p)
+      );
+
+      closeModal();
+      setNotice('Produit modifié dans Supabase.');
       return;
     }
 
@@ -364,8 +454,7 @@ function Dashboard({ entrepriseId, onSignOut }) {
       }]);
     }
 
-    setModal('');
-    setDraft({});
+    closeModal();
     setNotice(modal + ' enregistré dans les données locales de démonstration.');
   }
 
@@ -408,13 +497,16 @@ function Dashboard({ entrepriseId, onSignOut }) {
   );
 
   const fields =
-    modal === 'Produit' ? [
+    (modal === 'Produit' || modal === 'Modifier produit') ? [
       ['name', 'Nom du produit', 'text'],
       ['ref', 'Référence', 'text'],
       ['cat', 'Catégorie', 'text'],
-      ['qty', 'Quantité initiale', 'number'],
+      ['qty', 'Quantité en stock', 'number'],
       ['cost', "Coût d'achat (FCFA)", 'number'],
-      ['price', 'Prix de vente (FCFA)', 'number']
+      ['price', 'Prix de vente (FCFA)', 'number'],
+      ...(modal === 'Modifier produit'
+        ? [['stockAlert', "Seuil d'alerte de stock", 'number']]
+        : [])
     ] :
     modal === 'Dépense' ? [
       ['label', 'Libellé', 'text'],
@@ -647,7 +739,7 @@ function Dashboard({ entrepriseId, onSignOut }) {
                 <Table
                   heads={[
                     'PRODUIT', 'CATÉGORIE', 'RÉFÉRENCE',
-                    'STOCK', 'COÛT', 'PRIX DE VENTE', 'ÉTAT'
+                    'STOCK', 'COÛT', 'PRIX DE VENTE', 'ÉTAT', 'ACTIONS'
                   ]}
                   rows={filtered.map(p => [
                     p.name,
@@ -658,6 +750,10 @@ function Dashboard({ entrepriseId, onSignOut }) {
                     fmt(p.price),
                     p.active ? 'Actif' : 'Inactif'
                   ])}
+                  actions={filtered.map(p => ({
+                    edit: () => editProduct(p),
+                    remove: () => deleteProduct(p)
+                  }))}
                 />
               )}
 
@@ -782,7 +878,7 @@ function Dashboard({ entrepriseId, onSignOut }) {
       </main>
 
       {modal && (
-        <div className="modalback" onClick={() => setModal('')}>
+        <div className="modalback" onClick={closeModal}>
           <form
             className="modal"
             onClick={e => e.stopPropagation()}
@@ -793,10 +889,14 @@ function Dashboard({ entrepriseId, onSignOut }) {
           >
             <div className="modalhead">
               <div>
-                <h2>Ajouter : {modal}</h2>
+                <h2>
+                  {modal === 'Modifier produit'
+                    ? 'Modifier le produit'
+                    : 'Ajouter : ' + modal}
+                </h2>
                 <p>Complétez les informations ci-dessous.</p>
               </div>
-              <button type="button" onClick={() => setModal('')}>
+              <button type="button" onClick={closeModal}>
                 <X />
               </button>
             </div>
@@ -807,7 +907,8 @@ function Dashboard({ entrepriseId, onSignOut }) {
                 <input
                   type={type}
                   min={type === 'number' ? '0' : undefined}
-                  value={draft[k] || ''}
+                  step={type === 'number' ? 'any' : undefined}
+                  value={draft[k] ?? ''}
                   onChange={e => setDraft({
                     ...draft,
                     [k]: e.target.value
@@ -819,11 +920,18 @@ function Dashboard({ entrepriseId, onSignOut }) {
               </label>
             ))}
 
+            {productsError && (
+              <div className="warning">
+                <AlertTriangle size={18} />
+                <span>{productsError}</span>
+              </div>
+            )}
+
             <div className="modalactions">
               <button
                 type="button"
                 className="secondary"
-                onClick={() => setModal('')}
+                onClick={closeModal}
               >
                 Annuler
               </button>
@@ -831,7 +939,11 @@ function Dashboard({ entrepriseId, onSignOut }) {
                 className="primary"
                 disabled={productsSaving}
               >
-                {productsSaving ? 'Enregistrement...' : 'Enregistrer'}
+                {productsSaving
+                  ? 'Enregistrement...'
+                  : modal === 'Modifier produit'
+                    ? 'Enregistrer les modifications'
+                    : 'Enregistrer'}
               </button>
             </div>
           </form>
@@ -841,7 +953,7 @@ function Dashboard({ entrepriseId, onSignOut }) {
   );
 }
 
-function Table({ heads, rows }) {
+function Table({ heads, rows, actions }) {
   return (
     <div className="tablewrap">
       <table>
@@ -854,6 +966,24 @@ function Table({ heads, rows }) {
               {r.map((v, j) => (
                 <td key={j}>{j === 0 ? <b>{v}</b> : v}</td>
               ))}
+              {actions?.[i] && (
+                <td className="tableactions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={actions[i].edit}
+                  >
+                    Modifier
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={actions[i].remove}
+                  >
+                    Supprimer
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -875,4 +1005,3 @@ function Listing({ title, heads, rows }) {
     </section>
   );
 }
- 
