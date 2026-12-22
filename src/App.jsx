@@ -33,7 +33,7 @@ const mapProduct = p => ({
   price: Number(p.prix_vente) || 0,
   cost: Number(p.cout_achat) || 0,
   qty: Number(p.stock) || 0,
-  stockAlert: Number(p.stock_alerte) || 5,
+  stockAlert: Number(p.stock_alerte ?? 5),
   active: p.actif,
   createdAt: p.created_at
 });
@@ -362,7 +362,7 @@ function Dashboard({ entrepriseId, onSignOut }) {
           prix_vente: Number(d.price) || 0,
           cout_achat: Number(d.cost) || 0,
           stock: Number(d.qty) || 0,
-          stock_alerte: Number(d.stockAlert) || 5
+          stock_alerte: Number(d.stockAlert ?? 5)
         })
         .eq('id', editingProduct.id)
         .eq('entreprise_id', entrepriseId)
@@ -1005,3 +1005,4 @@ function Listing({ title, heads, rows }) {
     </section>
   );
 }
+ 
